@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>vignesh77</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000}
+body{font-family:Arial,Helvetica,sans-serif}
+#scene{position:relative;width:100vw;height:100vh;background:#000;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+
+.input{
+  position:absolute;
+  left:50%;
+  bottom:8%;
+  transform:translateX(-50%);
+  width:min(72vw,520px);
+  height:42px;
+  border:1px solid rgba(255,255,255,.35);
+  border-radius:22px;
+  background:rgba(72,82,52,.72);
+  color:#fff;
+  text-align:center;
+  outline:none;
+  font-size:14px;
+  font-weight:bold;
+  z-index:5;
+}
+.input::placeholder{color:#fff;opacity:.9}
+
+.handle{
+  position:absolute;
+  top:8%;
+  right:5%;
+  z-index:5;
+  color:#fff;
+  text-align:center;
+  font-size:8px;
+  font-weight:bold;
+}
+.ig{
+  width:25px;height:25px;
+  border:2px solid #fff;border-radius:7px;
+  margin:auto auto 4px;
+  position:relative;
+}
+.ig:before{
+  content:"";position:absolute;
+  width:9px;height:9px;border:2px solid #fff;
+  border-radius:50%;left:50%;top:50%;
+  transform:translate(-50%,-50%);
+}
+.ig:after{
+  content:"";position:absolute;width:3px;height:3px;
+  background:#fff;border-radius:50%;right:2px;top:2px;
+}
+</style>
+</head>
+<body>
+<div id="scene">
+  <canvas id="canvas"></canvas>
+
+  
+
+  <input id="input" class="input" placeholder="ROSH" autocomplete="off">
+</div>
+
+<script>
+/*
+  VIDEO-STYLE PARTICLE RECREATION
+
+  19.2 second sequence:
+
+  0.0 - 3.8   glowing particle heart
+  3.8 - 6.0   heart particles collapse / first text reveal
+  6.0 - 8.8   AxtarGet forms progressively
+  8.8 - 10.9  circular particle sweep/distortion
+  10.9-13.9   stable AxtarGet
+  13.9-15.0   text particles morph back to heart
+  15.0-19.2   dark heart + Instagram ending
+
+  The main effect is a Canvas particle system.
+*/
+
+const canvas=document.getElementById("canvas");
+const ctx=canvas.getContext("2d");
+const input=document.getElementById("input");
+
+let W=0,H=0,DPR=1;
+let particles=[];
+let heart=[];
+let text=[];
+let phaseStart=0;
+
+const COUNT=4200;
+const WORD="ROSH";
+
+/* ---------- canvas ---------- */
+
+function resize(){
+  W=innerWidth;
+  H=innerHeight;
+  DPR=Math.min(devicePixelRatio||1,2);
+
+  canvas.width=W*DPR;
+  canvas.height=H*DPR;
+  canvas.style.width=W+"px";
+  canvas.style.height=H+"px";
+
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+
+  makeHeart();
+  makeText(input.value.trim() || WORD);
+  makeParticles();
+}
+
+addEventListener("resize",resize);
+
+/* ---------- math ---------- */
+
+function clamp(v,a=0,b=1){
+  return Math.max(a,Math.min(b,v));
+}
+
+function smooth(v){
+  v=clamp(v);
+  return v*v*(3-2*v);
+}
+
+function lerp(a,b,t){
+  return a+(b-a)*t;
+}
+
+function heartEquation(t){
+  return {
+    x:16*Math.sin(t)**3,
+    y:-(13*Math.cos(t)-5*Math.cos(2*t)
+       -2*Math.cos(3*t)-Math.cos(4*t))
+  };
+}
+
+/* ---------- heart particles ---------- */
+
+function makeHeart(){
+  heart=[];
+  const scale=Math.min(W,H)/31;
+
+  for(let i=0;i<COUNT;i++){
+    const t=Math.random()*Math.PI*2;
+    const p=heartEquation(t);
+
+    /*
+      sqrt(random) fills the heart while retaining
+      a dense bright outline.
+    */
+    const fill=Math.sqrt(Math.random());
+
+    heart.push({
+      x:W/2+p.x*fill*scale,
+      y:H*.40+p.y*fill*scale
+    });
+  }
+}
+
+/* ---------- text particles ---------- */
+
+function makeText(word){
+  const off=document.createElement("canvas");
+  const o=off.getContext("2d");
+
+  const size=Math.min(W*.105,104);
+  o.font=`900 ${size}px Arial`;
+
+  const m=o.measureText(word);
+  const cw=Math.ceil(m.width+30);
+  const ch=Math.ceil(size*1.35);
+
+  off.width=cw;
+  off.height=ch;
+
+  o.font=`900 ${size}px Arial`;
+  o.textAlign="center";
+  o.textBaseline="middle";
+  o.fillStyle="#fff";
+  o.fillText(word,cw/2,ch/2);
+
+  const pixels=o.getImageData(0,0,cw,ch).data;
+  text=[];
+
+  /*
+    Every white pixel becomes a target particle.
+    Step=2 gives a dense but performant text.
+  */
+  for(let y=0;y<ch;y+=2){
+    for(let x=0;x<cw;x+=2){
+      const alpha=pixels[(y*cw+x)*4+3];
+      if(alpha>80){
+        text.push({
+          x:W/2+x-cw/2,
+          y:H*.405+y-ch/2
+        });
+      }
+    }
+  }
+
+  if(!text.length) text=[{x:W/2,y:H*.405}];
+}
+
+/* ---------- particle objects ---------- */
+
+function makeParticles(){
+  particles=[];
+
+  for(let i=0;i<COUNT;i++){
+    const h=heart[i%heart.length];
+    const t=text[i%text.length];
+
+    particles.push({
+      x:h.x,y:h.y,
+      hx:h.x,hy:h.y,
+      tx:t.x,ty:t.y,
+
+      size:.35+Math.random()*1.55,
+      alpha:.28+Math.random()*.72,
+      phase:Math.random()*Math.PI*2,
+      speed:.5+Math.random()*2.3,
+
+      vx:0,vy:0
+    });
+  }
+}
+
+/* ---------- colors ---------- */
+
+function pink(a,boost=0){
+  return `rgba(255,${120+boost},${158+boost},${a})`;
+}
+
+/* ---------- HEART ---------- */
+
+function drawHeart(time,dark=false){
+  const pulse=1+Math.sin(time*3.4)*.028;
+  const glow=dark?.45:1;
+
+  for(const p of particles){
+    const tx=W/2+(p.hx-W/2)*pulse;
+    const ty=H*.40+(p.hy-H*.40)*pulse;
+
+    p.vx*=.78;
+    p.vy*=.78;
+    p.x+=p.vx;
+    p.y+=p.vy;
+
+    p.x=lerp(p.x,tx,.10);
+    p.y=lerp(p.y,ty,.10);
+
+    const jitter=Math.sin(time*p.speed+p.phase)*1.1;
+
+    ctx.fillStyle=pink(
+      p.alpha*(dark?.30:.72),
+      dark?0:30
+    );
+
+    ctx.beginPath();
+    ctx.arc(p.x,p.y+jitter,p.size,0,Math.PI*2);
+    ctx.fill();
+  }
+
+  /*
+    Fine bright central falling particle stream
+    visible in the supplied heart animation.
+  */
+  if(!dark){
+    for(let i=0;i<100;i++){
+      const x=W/2+(Math.random()-.5)*6;
+      const y=H*.22+Math.random()*H*.40;
+      ctx.fillStyle=`rgba(255,180,195,${Math.random()*.45})`;
+      ctx.fillRect(x,y,1,1+Math.random()*3);
+    }
+  }
+}
+
+/* ---------- HEART -> TEXT ---------- */
+
+function drawTextReveal(time){
+  const p=smooth(time/3.5);
+
+  for(const particle of particles){
+    /*
+      Horizontal reveal produces the letter-by-letter
+      construction visible in the video.
+    */
+    const normalized=clamp(
+      (particle.tx-W*.20)/(W*.60)
+    );
+
+    const reveal=clamp(p*1.65-normalized*.65);
+    const e=smooth(reveal);
+
+    particle.x=lerp(particle.hx,particle.tx,e);
+    particle.y=lerp(particle.hy,particle.ty,e);
+
+    const jitter=(1-e)*2+
+      Math.sin(time*particle.speed+particle.phase)*.6;
+
+    ctx.fillStyle=pink(
+      particle.alpha*(.15+.85*e),
+      35
+    );
+
+    ctx.beginPath();
+    ctx.arc(
+      particle.x,
+      particle.y+jitter,
+      particle.size,
+      0,Math.PI*2
+    );
+    ctx.fill();
+  }
+}
+
+/* ---------- stable text ---------- */
+
+function drawText(){
+  for(const p of particles){
+    p.x=lerp(p.x,p.tx,.12);
+    p.y=lerp(p.y,p.ty,.12);
+
+    ctx.fillStyle=pink(p.alpha*.8,42);
+    ctx.beginPath();
+    ctx.arc(p.x,p.y,p.size,0,Math.PI*2);
+    ctx.fill();
+  }
+}
+
+/* ---------- CIRCULAR PARTICLE SWEEP ---------- */
+
+function drawSweep(time){
+  /*
+    The circular particle brush travels from
+    right -> left -> right across AxtarGet.
+  */
+  const cycle=3.0;
+  const q=(time%cycle)/cycle;
+
+  let x;
+  if(q<.5){
+    x=lerp(W*.79,W*.21,q*2);
+  }else{
+    x=lerp(W*.21,W*.79,(q-.5)*2);
+  }
+
+  const y=H*.405;
+  const radius=Math.min(W,H)*.058;
+
+  /*
+    Large soft pink/white particle glow.
+  */
+  const g=ctx.createRadialGradient(
+    x,y,0,x,y,radius*2.5
+  );
+  g.addColorStop(0,"rgba(255,255,255,.98)");
+  g.addColorStop(.16,"rgba(255,185,205,.90)");
+  g.addColorStop(.42,"rgba(255,75,125,.40)");
+  g.addColorStop(1,"rgba(255,20,80,0)");
+
+  ctx.fillStyle=g;
+  ctx.beginPath();
+  ctx.arc(x,y,radius*2.5,0,Math.PI*2);
+  ctx.fill();
+
+  /*
+    Dense particles around the circular brush.
+  */
+  for(let i=0;i<330;i++){
+    const a=Math.random()*Math.PI*2;
+    const r=radius*(.25+Math.random()*1.05);
+
+    const px=x+Math.cos(a)*r;
+    const py=y+Math.sin(a)*r;
+
+    ctx.fillStyle=
+      `rgba(255,${125+Math.random()*100},${165+Math.random()*80},${.18+Math.random()*.78})`;
+
+    ctx.beginPath();
+    ctx.arc(px,py,.35+Math.random()*1.55,0,Math.PI*2);
+    ctx.fill();
+  }
+
+  /*
+    Disturb the actual text particles near the brush.
+  */
+  for(const p of particles){
+    const dx=p.x-x;
+    const dy=p.y-y;
+    const d=Math.sqrt(dx*dx+dy*dy);
+
+    if(d<radius*2.0){
+      const force=1-d/(radius*2.0);
+
+      p.x+=(dx/(d||1))*force*5;
+      p.y+=(dy/(d||1))*force*5;
+    }
+  }
+}
+
+/* ---------- TEXT -> HEART ---------- */
+
+function drawMorph(time){
+  const p=smooth(time/1.35);
+
+  for(const particle of particles){
+    /*
+      Small explosion before the particles settle
+      into the heart.
+    */
+    const blast=Math.sin(p*Math.PI);
+
+    const ex=particle.tx+
+      Math.cos(particle.phase)*W*.08*blast;
+    const ey=particle.ty+
+      Math.sin(particle.phase)*H*.06*blast;
+
+    particle.x=lerp(ex,particle.hx,p);
+    particle.y=lerp(ey,particle.hy,p);
+
+    ctx.fillStyle=pink(particle.alpha*.82,38);
+
+    ctx.beginPath();
+    ctx.arc(
+      particle.x,particle.y,
+      particle.size,0,Math.PI*2
+    );
+    ctx.fill();
+  }
+}
+
+/* ---------- INSTAGRAM END ---------- */
+
+/* ---------- TIMELINE ---------- */
+
+function render(){
+  const now=performance.now();
+  const t=(now-phaseStart)/1000;
+
+  ctx.clearRect(0,0,W,H);
+
+  /*
+    Total loop = 19.2 sec, matching the supplied video.
+  */
+  if(t<3.8){
+    drawHeart(t,false);
+  }
+  else if(t<6.0){
+    drawTextReveal(t-3.8);
+  }
+  else if(t<8.8){
+    drawTextReveal(2.2+(t-6.0)*.6);
+  }
+  else if(t<10.9){
+    drawText();
+    drawSweep(t-8.8);
+  }
+  else if(t<13.9){
+    drawText();
+  }
+  else if(t<15.25){
+    drawMorph(t-13.9);
+  }
+  else{
+    /*
+      Fast final heart.
+      No Instagram icon or username.
+    */
+    drawHeart(t-15.25,false);
+
+    if(t>=16.4){
+      phaseStart=performance.now();
+    }
+  }
+
+  requestAnimationFrame(render);
+}
+
+/* ---------- TOUCH / MOUSE ---------- */
+
+function disturb(x,y){
+  /*
+    VERY FAST touch response:
+    larger radius + stronger displacement.
+  */
+  const radius = Math.min(W,H) * .16;
+
+  for(const p of particles){
+    const dx=p.x-x;
+    const dy=p.y-y;
+    const d=Math.sqrt(dx*dx+dy*dy);
+
+    if(d<radius && d>0){
+      const force=1-d/radius;
+
+      p.x+=(dx/d)*force*42;
+      p.y+=(dy/d)*force*42;
+
+      p.vx+=(dx/d)*force*18;
+      p.vy+=(dy/d)*force*18;
+    }
+  }
+}
+
+canvas.addEventListener("pointerdown",e=>{
+  disturb(e.clientX,e.clientY);
+});
+
+canvas.addEventListener("pointermove",e=>{
+  disturb(e.clientX,e.clientY);
+});
+
+/* ---------- CUSTOM TEXT ---------- */
+
+input.addEventListener("keydown",e=>{
+  if(e.key==="Enter"){
+    const value=input.value.trim() || WORD;
+
+    makeText(value);
+    makeParticles();
+
+    phaseStart=performance.now()-3800;
+  }
+});
+
+/* ---------- START ---------- */
+
+resize();
+phaseStart=performance.now();
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
